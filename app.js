@@ -84,11 +84,78 @@ for(const input of document.querySelectorAll('#hand input')){
 function scale(key,legend,labels){
  return `<fieldset class="scale"><legend>${legend}</legend>${labels.map((label,i)=>`<label><input type="radio" name="${key}" value="${i+1}" ${state.ratings[current][key]===i+1?'checked':''} required><b>${i+1}</b><span>${label}</span></label>`).join('')}</fieldset>`;
 }
+function makeReportPdf(){
+  // Use the built-in PDF fonts and keep the PDF byte stream ASCII.
+  const text=(value)=>Array.from(value, char=>{
+    const code=char.charCodeAt(0);
+    if(char==='('||char===')'||char==='\\') return '\\'+char;
+    return code>126?'\\'+code.toString(8).padStart(3,'0'):char;
+  }).join('');
+  const commands=[];
+  const line=(x,y,value,size=11,bold=false)=>commands.push(
+    `BT /${bold?'F2':'F1'} ${size} Tf 1 0 0 1 ${x} ${y} Tm (${text(value)}) Tj ET`
+  );
+  line(44,787,'Selbsteinschätzung',25,true);
+  line(44,759,'Korbleger aus dem Dribbling',19,true);
+  line(44,726,'Meine Bewertungen von 1 bis 5');
+  line(44,690,'Technikmerkmal',11,true);
+  line(400,690,'Geklappt',11,true);
+  line(476,690,'Weiter üben',11,true);
+  state.ratings.forEach((rating,i)=>{
+    const y=658-i*32;
+    commands.push(`0.82 G 0.6 w 44 ${y+15} m 551 ${y+15} l S`);
+    line(44,y,feature[i][0]);
+    line(421,y,String(rating.worked));
+    line(506,y,String(rating.practice));
+  });
+  const max=Math.max(...state.ratings.map(item=>item.practice));
+  line(44,381,'Das möchte ich weiterüben',14,true);
+  if(max>=3){
+    feature.filter((_,i)=>state.ratings[i].practice===max).forEach((item,i)=>line(44,357-i*18,'- '+item[0]));
+  }else{
+    line(44,357,'Für die nächste Stunde habe ich keinen konkreten Übungswunsch markiert.');
+  }
+  line(44,175,'Bring diese Übersicht ausgedruckt zur nächsten Sportstunde mit.',11,true);
+  line(44,155,'Sie hilft dir, eine passende Übungsstation auszuwählen.');
+  const stream=commands.join('\n')+'\n';
+  const objects=[
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream}endstream`
+  ];
+  let pdf='%PDF-1.4\n';
+  const offsets=[0];
+  objects.forEach((object,i)=>{
+    offsets.push(pdf.length);
+    pdf+=`${i+1} 0 obj\n${object}\nendobj\n`;
+  });
+  const currentOffset=pdf.length;
+  pdf+=`xref\n0 ${offsets.length}\n0000000000 65535 f \n`;
+  for(const offset of offsets.slice(1)) pdf+=`${String(offset).padStart(10,'0')} 00000 n \n`;
+  pdf+=`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${currentOffset}\n%%EOF\n`;
+  return new Blob([pdf],{type:'application/pdf'});
+}
+
+function downloadReport(){
+  if(!state.ratings.every(item=>valid(item.worked)&&valid(item.practice)))return;
+  const url=URL.createObjectURL(makeReportPdf());
+  const link=document.createElement('a');
+  link.href=url;
+  link.download='Selbsteinschaetzung-Korbleger.pdf';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30_000);
+}
+
 function render(focus=false){
   if(current>=feature.length){
     const max=Math.max(...state.ratings.map(item=>item.practice));
     const priorities=feature.filter((_,i)=>state.ratings[i].practice===max).map(item=>item[0]);
-    form.innerHTML=`<h3 tabindex="-1">Deine Übersicht</h3><div class="results"><table><thead><tr><th scope="col">Merkmal</th><th scope="col">Geklappt</th><th scope="col">Weiter üben</th></tr></thead><tbody>${feature.map((item,i)=>`<tr><th scope="row">${item[0]}</th><td>${state.ratings[i].worked}</td><td>${state.ratings[i].practice}</td></tr>`).join('')}</tbody></table></div><p><strong>Dein Übungswunsch</strong></p><p>${max>=3?priorities.join(' · '):'Für die nächste Stunde hast du gerade keinen konkreten Übungswunsch ausgewählt.'}</p><p>Deine Einschätzung bleibt vorerst in diesem Browser. Zeige die Übersicht bei Bedarf in der nächsten Sportstunde.</p><button class="secondary" type="button" data-go="0">Antworten bearbeiten</button>`;
+    form.innerHTML=`<h3 tabindex="-1">Deine Übersicht</h3><div class="results"><table><thead><tr><th scope="col">Merkmal</th><th scope="col">Geklappt</th><th scope="col">Weiter üben</th></tr></thead><tbody>${feature.map((item,i)=>`<tr><th scope="row">${item[0]}</th><td>${state.ratings[i].worked}</td><td>${state.ratings[i].practice}</td></tr>`).join('')}</tbody></table></div><p><strong>Dein Übungswunsch</strong></p><p>${max>=3?priorities.join(' · '):'Für die nächste Stunde hast du gerade keinen konkreten Übungswunsch ausgewählt.'}</p><p>Lade deine Übersicht als PDF herunter, drucke sie aus und bring sie zur nächsten Sportstunde mit. Sie hilft dir, eine passende Übungsstation auszuwählen.</p><div class="actions"><button class="secondary" type="button" data-go="0">Antworten bearbeiten</button><button class="button" type="button" data-download>PDF herunterladen</button></div>`;
   }else{
     const item=feature[current];
     form.innerHTML=`<p class="step"><progress aria-label="Fortschritt" value="${current+1}" max="${feature.length}"></progress> Merkmal ${current+1} von ${feature.length}</p><h3 tabindex="-1">${item[0]}</h3><div class="exercise"><img src="assets/${imageFor(item)}" alt="${item[0]}"><div>${scale('worked',item[3],worked)}${scale('practice','Wie sehr möchtest du das noch üben?',practice)}</div></div><div class="actions"><button type="button" class="secondary" data-go="${current-1}" ${current===0?'disabled':''}>Zurück</button><button type="submit" class="button">${current===feature.length-1?'Zur Übersicht':'Weiter'}</button></div>`;
@@ -106,6 +173,7 @@ form.addEventListener('submit',event=>{
   if(current<feature.length && valid(state.ratings[current].worked)&&valid(state.ratings[current].practice)){ current++;render(true);}
 });
 form.addEventListener('click',event=>{
+  if(event.target.closest('button[data-download]')){downloadReport();return;}
   const button=event.target.closest('button[data-go]');
   if(button && !button.disabled){current=Number(button.dataset.go);render(true);}
 });
